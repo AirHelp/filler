@@ -3,6 +3,7 @@ package templates
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -130,6 +131,25 @@ func renderTemplate(templateText string) (templateResultBuffer bytes.Buffer, err
 	return
 }
 
+// writeFileNoFollow is os.WriteFile that refuses to write through a symlink.
+// Lstat gives a clear error, O_NOFOLLOW closes the race between check and open.
+func writeFileNoFollow(path string, data []byte, perms os.FileMode) error {
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("refusing to write to %s: output path is a symlink", path)
+	}
+
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|openNoFollow, perms)
+	if err != nil {
+		return err
+	}
+
+	_, err = f.Write(data)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	return err
+}
+
 func writeTemplateResults(templateFile string, templateResultBuffer bytes.Buffer, deleteFile bool, inPlace bool) error {
 
 	var perms os.FileMode
@@ -145,8 +165,7 @@ func writeTemplateResults(templateFile string, templateResultBuffer bytes.Buffer
 		destinationFile = strings.TrimSuffix(templateFile, filepath.Ext(templateFile))
 	}
 
-	err = os.WriteFile(destinationFile, templateResultBuffer.Bytes(), perms)
-	if err != nil {
+	if err := writeFileNoFollow(destinationFile, templateResultBuffer.Bytes(), perms); err != nil {
 		return err
 	}
 
